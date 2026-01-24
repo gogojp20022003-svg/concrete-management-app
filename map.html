@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>運転手位置 - 管理画面</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    #map { height: calc(100vh - 160px); width: 100%; }
+    .driver-marker {
+      background: #3B82F6;
+      border: 3px solid white;
+      border-radius: 50%;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    }
+    .driver-label {
+      background: #1E293B;
+      color: white;
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: bold;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    }
+    .leaflet-popup-content-wrapper {
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body class="bg-slate-100">
+  
+  <!-- ヘッダー -->
+  <div class="bg-slate-800 text-white p-4">
+    <div class="max-w-7xl mx-auto flex items-center justify-between">
+      <div>
+        <h1 class="text-xl font-bold">🗺️ 運転手位置管理</h1>
+        <p class="text-slate-400 text-sm">リアルタイムで車両位置を確認</p>
+      </div>
+      <div class="flex items-center gap-4">
+        <div id="connectionStatus" class="flex items-center gap-2 bg-slate-700 px-3 py-1 rounded-full">
+          <span class="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+          <span class="text-sm">接続中</span>
+        </div>
+        <div class="text-right">
+          <div class="text-sm text-slate-400">車両数</div>
+          <div id="driverCount" class="text-2xl font-bold">0</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- マップコンテナ -->
+  <div class="flex">
+    <!-- サイドバー：車両リスト -->
+    <div id="sidebar" class="w-72 bg-white shadow-lg overflow-auto" style="height: calc(100vh - 80px);">
+      <div class="p-4 border-b">
+        <h2 class="font-bold text-slate-700">🚛 車両一覧</h2>
+      </div>
+      <div id="driverList" class="p-2">
+        <div class="text-center text-slate-400 py-8">
+          <div class="text-4xl mb-2">📡</div>
+          <div>接続待ち...</div>
+          <div class="text-xs mt-2">運転手が位置送信を開始すると表示されます</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- マップ -->
+    <div id="map" class="flex-1"></div>
+  </div>
+
+  <script>
+    // マップ初期化（日本の中心付近）
+    const map = L.map('map').setView([35.6762, 139.6503], 10);
+    
+    // OpenStreetMapタイル
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+
+    // 運転手マーカーを格納
+    const driverMarkers = {};
+    
+    // カスタムアイコン作成
+    function createDriverIcon(name) {
+      return L.divIcon({
+        className: 'driver-icon',
+        html: `
+          <div style="position: relative;">
+            <div class="driver-marker" style="width: 24px; height: 24px;"></div>
+            <div class="driver-label" style="position: absolute; top: -30px; left: 50%; transform: translateX(-50%);">
+              ${name}
+            </div>
+          </div>
+        `,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
+    }
+
+    // 位置情報を取得・更新
+    async function updateLocations() {
+      try {
+        const response = await fetch('/api/locations');
+        const drivers = await response.json();
+        
+        // 運転手数を更新
+        document.getElementById('driverCount').textContent = drivers.length;
+        
+        // 存在しない運転手のマーカーを削除
+        const currentDriverNames = drivers.map(d => d.driver);
+        Object.keys(driverMarkers).forEach(name => {
+          if (!currentDriverNames.includes(name)) {
+            map.removeLayer(driverMarkers[name]);
+            delete driverMarkers[name];
+          }
+        });
+        
+        // 各運転手の位置を更新
+        drivers.forEach(driver => {
+          const { driver: name, lat, lng, accuracy, timestamp, speed, heading } = driver;
+          
+          if (driverMarkers[name]) {
+            // 既存マーカーを移動
+            driverMarkers[name].setLatLng([lat, lng]);
+          } else {
+            // 新規マーカー作成
+            const marker = L.marker([lat, lng], {
+              icon: createDriverIcon(name)
+            }).addTo(map);
+            
+            marker.bindPopup(`
+              <div style="min-width: 200px;">
+                <h3 style="font-weight: bold; font-size: 16px; margin-bottom: 8px;">🚛 ${name}</h3>
+                <table style="width: 100%; font-size: 13px;">
+                  <tr><td style="color: #666;">緯度</td><td style="text-align: right; font-family: monospace;">${lat.toFixed(6)}</td></tr>
+                  <tr><td style="color: #666;">経度</td><td style="text-align: right; font-family: monospace;">${lng.toFixed(6)}</td></tr>
+                  <tr><td style="color: #666;">精度</td><td style="text-align: right;">${Math.round(accuracy)}m</td></tr>
+                  ${speed !== null ? `<tr><td style="color: #666;">速度</td><td style="text-align: right;">${Math.round(speed * 3.6)} km/h</td></tr>` : ''}
+                  <tr><td style="color: #666;">更新</td><td style="text-align: right;">${new Date(timestamp).toLocaleTimeString('ja-JP')}</td></tr>
+                </table>
+              </div>
+            `);
+            
+            driverMarkers[name] = marker;
+            
+            // 最初の運転手が登録されたらズーム
+            if (Object.keys(driverMarkers).length === 1) {
+              map.setView([lat, lng], 14);
+            }
+          }
+        });
+        
+        // サイドバーの車両リストを更新
+        updateDriverList(drivers);
+        
+      } catch (error) {
+        console.error('位置情報の取得に失敗:', error);
+        document.getElementById('connectionStatus').innerHTML = `
+          <span class="w-2 h-2 bg-red-500 rounded-full"></span>
+          <span class="text-sm">接続エラー</span>
+        `;
+      }
+    }
+
+    // サイドバーの車両リスト更新
+    function updateDriverList(drivers) {
+      const listEl = document.getElementById('driverList');
+      
+      if (drivers.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center text-slate-400 py-8">
+            <div class="text-4xl mb-2">📡</div>
+            <div>接続待ち...</div>
+            <div class="text-xs mt-2">運転手が位置送信を開始すると表示されます</div>
+          </div>
+        `;
+        return;
+      }
+      
+      listEl.innerHTML = drivers.map(driver => {
+        const { driver: name, lat, lng, accuracy, timestamp, speed } = driver;
+        const time = new Date(timestamp).toLocaleTimeString('ja-JP');
+        const speedKm = speed !== null ? Math.round(speed * 3.6) : null;
+        
+        return `
+          <div class="bg-slate-50 rounded-lg p-3 mb-2 cursor-pointer hover:bg-slate-100 transition-colors"
+               onclick="focusDriver('${name}', ${lat}, ${lng})">
+            <div class="flex items-center justify-between mb-2">
+              <span class="font-bold text-slate-800">🚛 ${name}</span>
+              <span class="text-xs text-green-600 bg-green-100 px-2 py-1 rounded">送信中</span>
+            </div>
+            <div class="text-xs text-slate-500 space-y-1">
+              <div class="flex justify-between">
+                <span>精度</span>
+                <span class="font-mono">${Math.round(accuracy)}m</span>
+              </div>
+              ${speedKm !== null ? `
+              <div class="flex justify-between">
+                <span>速度</span>
+                <span class="font-mono">${speedKm} km/h</span>
+              </div>
+              ` : ''}
+              <div class="flex justify-between">
+                <span>更新</span>
+                <span>${time}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 特定の運転手にフォーカス
+    function focusDriver(name, lat, lng) {
+      map.setView([lat, lng], 16);
+      if (driverMarkers[name]) {
+        driverMarkers[name].openPopup();
+      }
+    }
+
+    // 定期更新（3秒ごと）
+    updateLocations();
+    setInterval(updateLocations, 3000);
+    
+    // 接続状態表示を正常に戻す
+    setTimeout(() => {
+      document.getElementById('connectionStatus').innerHTML = `
+        <span class="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+        <span class="text-sm">接続中</span>
+      `;
+    }, 1000);
+  </script>
+</body>
+</html>
