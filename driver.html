@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>🚚 運転手用 位置共有</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+      min-height: 100vh;
+    }
+    .pulse-ring {
+      animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.8); opacity: 1; }
+      80%, 100% { transform: scale(2); opacity: 0; }
+    }
+  </style>
+</head>
+<body class="p-4">
+  <div class="max-w-md mx-auto">
+    
+    <!-- ヘッダー -->
+    <div class="text-center mb-6">
+      <div class="text-5xl mb-2">🚚</div>
+      <h1 class="text-2xl font-black text-white">位置共有</h1>
+      <p class="text-orange-100 text-sm">生コン車の現在位置を管理者に送信</p>
+    </div>
+
+    <!-- メインカード -->
+    <div class="bg-white rounded-2xl shadow-2xl p-6">
+      
+      <!-- 車両情報入力 -->
+      <div class="mb-6">
+        <label class="block text-sm font-bold text-slate-600 mb-2">車両番号</label>
+        <select id="vehicleNo" class="w-full rounded-xl border-2 border-slate-200 px-4 py-3 text-lg font-bold focus:border-orange-400 outline-none">
+          <option value="">選択してください</option>
+          <option value="1号車">1号車</option>
+          <option value="2号車">2号車</option>
+          <option value="3号車">3号車</option>
+          <option value="4号車">4号車</option>
+          <option value="5号車">5号車</option>
+          <option value="6号車">6号車</option>
+          <option value="7号車">7号車</option>
+          <option value="8号車">8号車</option>
+          <option value="9号車">9号車</option>
+          <option value="10号車">10号車</option>
+          <option value="11号車">11号車</option>
+          <option value="12号車">12号車</option>
+          <option value="13号車">13号車</option>
+          <option value="14号車">14号車</option>
+          <option value="15号車">15号車</option>
+          <option value="16号車">16号車</option>
+          <option value="17号車">17号車</option>
+          <option value="18号車">18号車</option>
+          <option value="19号車">19号車</option>
+          <option value="20号車">20号車</option>
+        </select>
+      </div>
+
+      <div class="mb-6">
+        <label class="block text-sm font-bold text-slate-600 mb-2">運転手名</label>
+        <input type="text" id="driverName" 
+          class="w-full rounded-xl border-2 border-slate-200 px-4 py-3 text-lg focus:border-orange-400 outline-none"
+          placeholder="山田太郎">
+      </div>
+
+      <!-- 位置共有ボタン -->
+      <div id="startSection" class="text-center">
+        <button id="startBtn" onclick="startSharing()"
+          class="w-full py-5 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-2xl text-xl font-black shadow-lg hover:from-green-600 hover:to-green-700 transition-all transform hover:scale-[1.02] active:scale-[0.98]">
+          📍 位置共有を開始
+        </button>
+        <p class="text-sm text-slate-400 mt-3">タップして位置情報の送信を開始します</p>
+      </div>
+
+      <!-- 共有中表示 -->
+      <div id="sharingSection" class="hidden text-center">
+        <div class="relative inline-block mb-4">
+          <div class="w-32 h-32 bg-green-100 rounded-full flex items-center justify-center">
+            <div class="absolute w-32 h-32 bg-green-400 rounded-full pulse-ring opacity-30"></div>
+            <div class="text-5xl">📡</div>
+          </div>
+        </div>
+        
+        <div class="text-2xl font-black text-green-600 mb-2">送信中</div>
+        <div id="statusText" class="text-sm text-slate-500 mb-4">位置情報を5秒ごとに送信しています</div>
+        
+        <div class="bg-slate-50 rounded-xl p-4 mb-4 text-left">
+          <div class="grid grid-cols-2 gap-3 text-sm">
+            <div>
+              <span class="text-slate-400">緯度:</span>
+              <span id="latDisplay" class="font-mono font-bold text-slate-700">--</span>
+            </div>
+            <div>
+              <span class="text-slate-400">経度:</span>
+              <span id="lngDisplay" class="font-mono font-bold text-slate-700">--</span>
+            </div>
+            <div>
+              <span class="text-slate-400">精度:</span>
+              <span id="accDisplay" class="font-mono font-bold text-slate-700">--</span>
+            </div>
+            <div>
+              <span class="text-slate-400">更新:</span>
+              <span id="timeDisplay" class="font-mono font-bold text-slate-700">--</span>
+            </div>
+            <div>
+              <span class="text-slate-400">方向:</span>
+              <span id="headingDisplay" class="font-mono font-bold text-slate-700">--</span>
+            </div>
+            <div>
+              <span class="text-slate-400">速度:</span>
+              <span id="speedDisplay" class="font-mono font-bold text-slate-700">--</span>
+            </div>
+          </div>
+        </div>
+
+        <button id="stopBtn" onclick="stopSharing()"
+          class="w-full py-4 bg-red-500 text-white rounded-xl text-lg font-bold hover:bg-red-600 transition-all">
+          ⏹ 共有を停止
+        </button>
+      </div>
+
+      <!-- エラー表示 -->
+      <div id="errorSection" class="hidden mt-4 p-4 bg-red-50 rounded-xl border border-red-200">
+        <div class="text-red-600 font-bold mb-1">⚠️ エラー</div>
+        <div id="errorText" class="text-sm text-red-500"></div>
+      </div>
+
+    </div>
+
+    <!-- 注意事項 -->
+    <div class="mt-4 text-center text-orange-100 text-xs">
+      <p>※ 位置情報の利用を許可してください</p>
+      <p>※ バッテリー消費にご注意ください</p>
+    </div>
+
+  </div>
+
+  <script>
+    let watchId = null;
+    let sendInterval = null;
+    let currentPosition = null;
+
+    function startSharing() {
+      const vehicleNo = document.getElementById('vehicleNo').value;
+      const driverName = document.getElementById('driverName').value;
+
+      if (!vehicleNo) {
+        alert('車両番号を選択してください');
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        showError('このブラウザは位置情報をサポートしていません');
+        return;
+      }
+
+      // 位置情報の監視を開始
+      watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          currentPosition = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: position.coords.accuracy,
+            heading: position.coords.heading,  // 進行方向（度、北=0、時計回り）
+            speed: position.coords.speed,      // 速度（m/s）
+            timestamp: Date.now()
+          };
+          updateDisplay(currentPosition);
+        },
+        (error) => {
+          let msg = '位置情報を取得できません: ';
+          switch(error.code) {
+            case 1: msg += '位置情報の利用が許可されていません'; break;
+            case 2: msg += '位置情報を取得できませんでした'; break;
+            case 3: msg += 'タイムアウトしました'; break;
+          }
+          showError(msg);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
+        }
+      );
+
+      // 5秒ごとにサーバーに送信
+      sendInterval = setInterval(() => {
+        if (currentPosition) {
+          sendLocation(vehicleNo, driverName, currentPosition);
+        }
+      }, 5000);
+
+      // UI切り替え
+      document.getElementById('startSection').classList.add('hidden');
+      document.getElementById('sharingSection').classList.remove('hidden');
+      document.getElementById('errorSection').classList.add('hidden');
+    }
+
+    function stopSharing() {
+      const vehicleNo = document.getElementById('vehicleNo').value;
+      const driverName = document.getElementById('driverName').value;
+
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+
+      if (sendInterval !== null) {
+        clearInterval(sendInterval);
+        sendInterval = null;
+      }
+
+      // サーバーに停止を通知
+      fetch('/api/location/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driver: driverName || vehicleNo })
+      }).catch(e => console.error('Stop notification failed:', e));
+
+      // UI切り替え
+      document.getElementById('startSection').classList.remove('hidden');
+      document.getElementById('sharingSection').classList.add('hidden');
+    }
+
+    function sendLocation(vehicleNo, driverName, pos) {
+      const data = {
+        vehicleNo: vehicleNo,
+        driver: driverName || vehicleNo,
+        lat: pos.lat,
+        lng: pos.lng,
+        accuracy: pos.accuracy,
+        heading: pos.heading,  // 進行方向（度）
+        speed: pos.speed,      // 速度（m/s）
+        timestamp: pos.timestamp
+      };
+
+      fetch('/api/location', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      })
+      .then(res => {
+        if (res.ok) {
+          document.getElementById('statusText').textContent = '✓ 送信成功 - 5秒ごとに更新中';
+        }
+      })
+      .catch(e => {
+        document.getElementById('statusText').textContent = '⚠️ 送信エラー - 再試行中...';
+        console.error('Send failed:', e);
+      });
+    }
+
+    function updateDisplay(pos) {
+      document.getElementById('latDisplay').textContent = pos.lat.toFixed(6);
+      document.getElementById('lngDisplay').textContent = pos.lng.toFixed(6);
+      document.getElementById('accDisplay').textContent = Math.round(pos.accuracy) + 'm';
+      document.getElementById('timeDisplay').textContent = new Date().toLocaleTimeString('ja-JP');
+      
+      // 進行方向を表示（北=0°、東=90°、南=180°、西=270°）
+      if (pos.heading !== null && !isNaN(pos.heading)) {
+        const directions = ['北↑', '北東↗', '東→', '南東↘', '南↓', '南西↙', '西←', '北西↖'];
+        const idx = Math.round(pos.heading / 45) % 8;
+        document.getElementById('headingDisplay').textContent = directions[idx] + ' (' + Math.round(pos.heading) + '°)';
+      } else {
+        document.getElementById('headingDisplay').textContent = '停止中';
+      }
+      
+      // 速度を表示（m/s → km/h）
+      if (pos.speed !== null && !isNaN(pos.speed)) {
+        const kmh = (pos.speed * 3.6).toFixed(1);
+        document.getElementById('speedDisplay').textContent = kmh + ' km/h';
+      } else {
+        document.getElementById('speedDisplay').textContent = '0 km/h';
+      }
+    }
+
+    function showError(msg) {
+      document.getElementById('errorSection').classList.remove('hidden');
+      document.getElementById('errorText').textContent = msg;
+    }
+
+    // ページを離れる時に停止
+    window.addEventListener('beforeunload', () => {
+      if (watchId !== null) {
+        stopSharing();
+      }
+    });
+  </script>
+</body>
+</html>
