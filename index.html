@@ -16,6 +16,9 @@
 
   <!-- Google Maps JavaScript API (動的読み込み) -->
   <script>
+    // デフォルトAPIキー（Maps JavaScript API + Directions API）
+    window.DEFAULT_MAPS_API_KEY = 'AIzaSyBWq-U4A8aywKBgHkNBqPTz2QHvXKoy9Qw';
+    
     // Google Maps APIを動的に読み込む関数
     window.initGoogleMaps = function() {
       window.googleMapsReady = true;
@@ -26,12 +29,22 @@
       if (window.googleMapsLoaded) return;
       window.googleMapsLoaded = true;
       
+      // APIキーが指定されていない場合はデフォルトを使用
+      const key = apiKey || window.DEFAULT_MAPS_API_KEY;
+      
       const script = document.createElement('script');
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&callback=initGoogleMaps`;
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${key}&callback=initGoogleMaps`;
       script.async = true;
       script.defer = true;
       document.head.appendChild(script);
     };
+    
+    // ページ読み込み時に自動的にGoogle Maps APIを読み込む
+    document.addEventListener('DOMContentLoaded', function() {
+      if (window.DEFAULT_MAPS_API_KEY) {
+        window.loadGoogleMapsAPI(window.DEFAULT_MAPS_API_KEY);
+      }
+    });
   </script>
 
   <!-- Import Map -->
@@ -754,23 +767,13 @@
       const [mapError, setMapError] = useState(null);
       const [realApiKey, setRealApiKey] = useState(null);
       
-      // サーバーからAPIキーを取得（セキュリティ対策）
+      // APIキーを取得（デフォルトキーを使用）
       useEffect(() => {
-        if (!apiKey) return;
-        
-        const fetchApiKey = async () => {
-          try {
-            const res = await fetch('/api/get-maps-key');
-            const data = await res.json();
-            if (data.key) {
-              setRealApiKey(data.key);
-            }
-          } catch (e) {
-            console.error('Failed to fetch API key for maps');
-          }
-        };
-        
-        fetchApiKey();
+        // デフォルトAPIキーを直接使用
+        const key = window.DEFAULT_MAPS_API_KEY || apiKey;
+        if (key) {
+          setRealApiKey(key);
+        }
       }, [apiKey]);
       
       // Google Maps APIを読み込み
@@ -1125,9 +1128,9 @@
         limitHot: 90, 
         limitCool: 120,
         mixture: '',
-        googleMapsApiKey: '',  // APIキーはサーバー側で管理（セキュリティ対策）
-        apiKeyMasked: '',      // マスク表示用
-        apiKeySet: false,      // APIキー設定済みフラグ
+        googleMapsApiKey: window.DEFAULT_MAPS_API_KEY || '',  // デフォルトAPIキーを使用
+        apiKeyMasked: '****...' + (window.DEFAULT_MAPS_API_KEY || '').slice(-4),      // マスク表示用
+        apiKeySet: !!window.DEFAULT_MAPS_API_KEY,      // APIキー設定済みフラグ
         siteLat: localStorage.getItem('gps_siteLat') || '',
         siteLng: localStorage.getItem('gps_siteLng') || '',
         siteName: localStorage.getItem('gps_siteName') || '現場',
@@ -1307,23 +1310,17 @@
         return () => clearInterval(timer);
       }, []);
 
-      // 初回ロード時にAPIキーの状態をサーバーから取得（セキュリティ対策）
+      // 初回ロード時にAPIキーの状態を確認（デフォルトキーを使用）
       useEffect(() => {
-        const checkApiKey = async () => {
-          try {
-            const res = await fetch('/api/check-api-key');
-            const data = await res.json();
-            setEnv(prev => ({
-              ...prev,
-              apiKeySet: data.hasKey,
-              apiKeyMasked: data.maskedKey,
-              googleMapsApiKey: data.hasKey ? 'SERVER_MANAGED' : ''
-            }));
-          } catch (e) {
-            console.error('Failed to check API key:', e);
-          }
-        };
-        checkApiKey();
+        // デフォルトAPIキーが設定されている場合は自動的に使用
+        if (window.DEFAULT_MAPS_API_KEY) {
+          setEnv(prev => ({
+            ...prev,
+            apiKeySet: true,
+            apiKeyMasked: '****...' + window.DEFAULT_MAPS_API_KEY.slice(-4),
+            googleMapsApiKey: window.DEFAULT_MAPS_API_KEY
+          }));
+        }
       }, []);
 
       // GPS設定をlocalStorageに保存（APIキー以外）
