@@ -1302,28 +1302,57 @@
     function App() {
       // --- State Definitions ---
       const [tab, setTab] = useState('pour');
-      const [env, setEnv] = useState({ 
-        projectName: '厳格品質管理・生コン打設時間管理', // 初期値
-        projectHistory: ['厳格品質管理・生コン打設時間管理'],
-        signHistory: ['現場代理人', '監理技術者', '主任技術者', '品質証明員', '工事長', '担当者'],
-        pourDate: formatDate(new Date()),
-        createDate: formatDateTimeLocal(new Date()),
-        weather: '晴れ', 
-        currentTemperature: 25.0, 
-        limitHot: 90, 
-        limitCool: 120,
-        mixture: '',
-        googleMapsApiKey: window.DEFAULT_MAPS_API_KEY || '',  // デフォルトAPIキーを使用
-        apiKeyMasked: '****...' + (window.DEFAULT_MAPS_API_KEY || '').slice(-4),      // マスク表示用
-        apiKeySet: !!window.DEFAULT_MAPS_API_KEY,      // APIキー設定済みフラグ
-        siteLat: localStorage.getItem('gps_siteLat') || '',
-        siteLng: localStorage.getItem('gps_siteLng') || '',
-        siteName: localStorage.getItem('gps_siteName') || '現場',
-        plantLat: localStorage.getItem('gps_plantLat') || '',
-        plantLng: localStorage.getItem('gps_plantLng') || '',
-        plantName: localStorage.getItem('gps_plantName') || 'プラント'
+      const [env, setEnv] = useState(() => {
+        // ローカルストレージから読み込み
+        const saved = localStorage.getItem('concrete_env_data');
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved);
+            // APIキー関連は常に最新を使用
+            return {
+              ...parsed,
+              googleMapsApiKey: window.DEFAULT_MAPS_API_KEY || '',
+              apiKeyMasked: '****...' + (window.DEFAULT_MAPS_API_KEY || '').slice(-4),
+              apiKeySet: !!window.DEFAULT_MAPS_API_KEY
+            };
+          } catch (e) {
+            console.error('Failed to load env data:', e);
+          }
+        }
+        // デフォルト値
+        return { 
+          projectName: '厳格品質管理・生コン打設時間管理',
+          projectHistory: ['厳格品質管理・生コン打設時間管理'],
+          signHistory: ['現場代理人', '監理技術者', '主任技術者', '品質証明員', '工事長', '担当者'],
+          pourDate: formatDate(new Date()),
+          createDate: formatDateTimeLocal(new Date()),
+          weather: '晴れ', 
+          currentTemperature: 25.0, 
+          limitHot: 90, 
+          limitCool: 120,
+          mixture: '',
+          googleMapsApiKey: window.DEFAULT_MAPS_API_KEY || '',
+          apiKeyMasked: '****...' + (window.DEFAULT_MAPS_API_KEY || '').slice(-4),
+          apiKeySet: !!window.DEFAULT_MAPS_API_KEY,
+          siteLat: localStorage.getItem('gps_siteLat') || '',
+          siteLng: localStorage.getItem('gps_siteLng') || '',
+          siteName: localStorage.getItem('gps_siteName') || '現場',
+          plantLat: localStorage.getItem('gps_plantLat') || '',
+          plantLng: localStorage.getItem('gps_plantLng') || '',
+          plantName: localStorage.getItem('gps_plantName') || 'プラント'
+        };
       });
       const [grid, setGrid] = useState(() => {
+        // ローカルストレージから読み込み
+        const saved = localStorage.getItem('concrete_grid_data');
+        if (saved) {
+          try {
+            return JSON.parse(saved);
+          } catch (e) {
+            console.error('Failed to load grid data:', e);
+          }
+        }
+        // デフォルト値
         const cells = [];
         for (let i = 1; i <= 25; i++) {
           cells.push({
@@ -1344,7 +1373,18 @@
         return cells;
       });
       const [now, setNow] = useState(new Date());
-      const [logs, setLogs] = useState([]);
+      const [logs, setLogs] = useState(() => {
+        // ローカルストレージから読み込み
+        const saved = localStorage.getItem('concrete_logs_data');
+        if (saved) {
+          try {
+            return JSON.parse(saved);
+          } catch (e) {
+            console.error('Failed to load logs data:', e);
+          }
+        }
+        return [];
+      });
       const [showReport, setShowReport] = useState(false);
       const [editingCell, setEditingCell] = useState(null);
       const [tempDetail, setTempDetail] = useState({
@@ -1355,6 +1395,15 @@
         pouredBy: '', truckCount: '', vehicleNo: ''
       });
       const [summary, setSummary] = useState(() => {
+        // ローカルストレージから読み込み
+        const saved = localStorage.getItem('concrete_summary_data');
+        if (saved) {
+          try {
+            return JSON.parse(saved);
+          } catch (e) {
+            console.error('Failed to load summary data:', e);
+          }
+        }
         return [
           { id: 1, date: '2026-04-01', location: '1-1', plan: 40, delivered: 38.5 },
           { id: 2, date: '2026-04-02', location: '1-2', plan: 30, delivered: 31 },
@@ -1494,6 +1543,91 @@
         const timer = setInterval(() => setNow(new Date()), 60000);
         return () => clearInterval(timer);
       }, []);
+
+      // ★ ローカルストレージへ自動保存（env, grid, summary, logs）
+      useEffect(() => {
+        try {
+          // APIキー関連は保存しない
+          const envToSave = { ...env };
+          delete envToSave.googleMapsApiKey;
+          delete envToSave.apiKeyMasked;
+          delete envToSave.apiKeySet;
+          localStorage.setItem('concrete_env_data', JSON.stringify(envToSave));
+        } catch (e) {
+          console.error('Failed to save env:', e);
+        }
+      }, [env]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem('concrete_grid_data', JSON.stringify(grid));
+        } catch (e) {
+          console.error('Failed to save grid:', e);
+        }
+      }, [grid]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem('concrete_summary_data', JSON.stringify(summary));
+        } catch (e) {
+          console.error('Failed to save summary:', e);
+        }
+      }, [summary]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem('concrete_logs_data', JSON.stringify(logs));
+        } catch (e) {
+          console.error('Failed to save logs:', e);
+        }
+      }, [logs]);
+
+      // ★ データ削除機能（工事名変更時に使用）
+      const clearAllData = () => {
+        if (window.confirm('⚠️ 本当にすべてのデータを削除しますか？\n\n工事名、打設データ、集計データがすべて消去されます。\nこの操作は取り消せません。')) {
+          // ローカルストレージから削除
+          localStorage.removeItem('concrete_env_data');
+          localStorage.removeItem('concrete_grid_data');
+          localStorage.removeItem('concrete_summary_data');
+          localStorage.removeItem('concrete_logs_data');
+          
+          // 状態をリセット
+          setEnv({
+            projectName: '',
+            projectHistory: [],
+            signHistory: ['現場代理人', '監理技術者', '主任技術者', '品質証明員', '工事長', '担当者'],
+            pourDate: formatDate(new Date()),
+            createDate: formatDateTimeLocal(new Date()),
+            weather: '晴れ', 
+            currentTemperature: 25.0, 
+            limitHot: 90, 
+            limitCool: 120,
+            mixture: '',
+            googleMapsApiKey: window.DEFAULT_MAPS_API_KEY || '',
+            apiKeyMasked: '****...' + (window.DEFAULT_MAPS_API_KEY || '').slice(-4),
+            apiKeySet: !!window.DEFAULT_MAPS_API_KEY,
+            siteLat: '',
+            siteLng: '',
+            siteName: '現場',
+            plantLat: '',
+            plantLng: '',
+            plantName: 'プラント'
+          });
+          
+          const newGrid = [];
+          for (let i = 1; i <= 25; i++) {
+            newGrid.push({
+              id: i, label: `${i}`, departure: '', arrival: '', start: '', end: '',
+              planVolume: '', volume: '', truckCount: '', vehicleNo: '', poured: false, pouredBy: ''
+            });
+          }
+          setGrid(newGrid);
+          setSummary([]);
+          setLogs([]);
+          
+          alert('✅ データを削除しました。新しい工事を開始できます。');
+        }
+      };
 
       // 初回ロード時にAPIキーの状態を確認（デフォルトキーを使用）
       useEffect(() => {
@@ -1939,6 +2073,14 @@
                             <option key={i} value={name} />
                           ))}
                         </datalist>
+                        {/* データ削除ボタン（工事変更用） */}
+                        <button
+                          onClick={clearAllData}
+                          className="px-3 py-2 bg-red-500 text-white text-sm font-bold rounded hover:bg-red-600 flex items-center gap-1 whitespace-nowrap"
+                          title="工事名変更時にデータを削除"
+                        >
+                          <Trash2 className="w-4 h-4" /> データ削除
+                        </button>
                       </div>
 
                       {/* 日付設定・配合 */}
