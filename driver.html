@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>🚚 運転手用 位置共有</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -141,6 +144,21 @@
   </div>
 
   <script>
+    // Firebase設定
+    const firebaseConfig = {
+      apiKey: "AIzaSyCQMklKAP1PMsNbw6xvLziQfN1fpxLrG8o",
+      authDomain: "concrete-gps-tracker.firebaseapp.com",
+      databaseURL: "https://concrete-gps-tracker-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "concrete-gps-tracker",
+      storageBucket: "concrete-gps-tracker.firebasestorage.app",
+      messagingSenderId: "592446350002",
+      appId: "1:592446350002:web:da406612821070aef45fab"
+    };
+
+    // Firebase初期化
+    firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+
     let watchId = null;
     let sendInterval = null;
     let currentPosition = null;
@@ -166,11 +184,13 @@
             lat: position.coords.latitude,
             lng: position.coords.longitude,
             accuracy: position.coords.accuracy,
-            heading: position.coords.heading,  // 進行方向（度、北=0、時計回り）
-            speed: position.coords.speed,      // 速度（m/s）
+            heading: position.coords.heading,
+            speed: position.coords.speed,
             timestamp: Date.now()
           };
           updateDisplay(currentPosition);
+          // 位置が更新されたらすぐにFirebaseに送信
+          sendLocation(vehicleNo, driverName, currentPosition);
         },
         (error) => {
           let msg = '位置情報を取得できません: ';
@@ -188,7 +208,7 @@
         }
       );
 
-      // 5秒ごとにサーバーに送信
+      // 5秒ごとにFirebaseに送信（バックアップ）
       sendInterval = setInterval(() => {
         if (currentPosition) {
           sendLocation(vehicleNo, driverName, currentPosition);
@@ -203,7 +223,6 @@
 
     function stopSharing() {
       const vehicleNo = document.getElementById('vehicleNo').value;
-      const driverName = document.getElementById('driverName').value;
 
       if (watchId !== null) {
         navigator.geolocation.clearWatch(watchId);
@@ -215,12 +234,11 @@
         sendInterval = null;
       }
 
-      // サーバーに停止を通知
-      fetch('/api/location/stop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ driver: driverName || vehicleNo })
-      }).catch(e => console.error('Stop notification failed:', e));
+      // Firebaseから削除
+      if (vehicleNo) {
+        const vehicleKey = vehicleNo.replace(/[.#$\/\[\]]/g, '_');
+        database.ref('locations/' + vehicleKey).remove();
+      }
 
       // UI切り替え
       document.getElementById('startSection').classList.remove('hidden');
@@ -228,31 +246,29 @@
     }
 
     function sendLocation(vehicleNo, driverName, pos) {
+      const vehicleKey = vehicleNo.replace(/[.#$\/\[\]]/g, '_');
+      
       const data = {
         vehicleNo: vehicleNo,
         driver: driverName || vehicleNo,
         lat: pos.lat,
         lng: pos.lng,
         accuracy: pos.accuracy,
-        heading: pos.heading,  // 進行方向（度）
-        speed: pos.speed,      // 速度（m/s）
-        timestamp: pos.timestamp
+        heading: pos.heading,
+        speed: pos.speed,
+        timestamp: pos.timestamp,
+        updatedAt: firebase.database.ServerValue.TIMESTAMP
       };
 
-      fetch('/api/location', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      })
-      .then(res => {
-        if (res.ok) {
-          document.getElementById('statusText').textContent = '✓ 送信成功 - 5秒ごとに更新中';
-        }
-      })
-      .catch(e => {
-        document.getElementById('statusText').textContent = '⚠️ 送信エラー - 再試行中...';
-        console.error('Send failed:', e);
-      });
+      // Firebaseに保存
+      database.ref('locations/' + vehicleKey).set(data)
+        .then(() => {
+          document.getElementById('statusText').textContent = '✓ Firebase送信成功 - リアルタイム更新中';
+        })
+        .catch((error) => {
+          document.getElementById('statusText').textContent = '⚠️ 送信エラー - 再試行中...';
+          console.error('Firebase send failed:', error);
+        });
     }
 
     function updateDisplay(pos) {
@@ -261,7 +277,7 @@
       document.getElementById('accDisplay').textContent = Math.round(pos.accuracy) + 'm';
       document.getElementById('timeDisplay').textContent = new Date().toLocaleTimeString('ja-JP');
       
-      // 進行方向を表示（北=0°、東=90°、南=180°、西=270°）
+      // 進行方向を表示
       if (pos.heading !== null && !isNaN(pos.heading)) {
         const directions = ['北↑', '北東↗', '東→', '南東↘', '南↓', '南西↙', '西←', '北西↖'];
         const idx = Math.round(pos.heading / 45) % 8;

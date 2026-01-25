@@ -14,6 +14,53 @@
   <!-- SheetJS for Excel export -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
 
+  <!-- Firebase SDK for Realtime Database -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+  <script>
+    // Firebase設定（GPS追跡用）
+    const firebaseGpsConfig = {
+      apiKey: "AIzaSyCQMklKAP1PMsNbw6xvLziQfN1fpxLrG8o",
+      authDomain: "concrete-gps-tracker.firebaseapp.com",
+      databaseURL: "https://concrete-gps-tracker-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "concrete-gps-tracker",
+      storageBucket: "concrete-gps-tracker.firebasestorage.app",
+      messagingSenderId: "592446350002",
+      appId: "1:592446350002:web:da406612821070aef45fab"
+    };
+    
+    // Firebase初期化
+    const firebaseGpsApp = firebase.initializeApp(firebaseGpsConfig, 'gps-tracker');
+    const gpsDatabase = firebase.database(firebaseGpsApp);
+    
+    // グローバル変数として車両位置データを保持
+    window.trackedVehicles = [];
+    
+    // Firebase Realtime Databaseからリアルタイムで車両位置を取得
+    gpsDatabase.ref('locations').on('value', (snapshot) => {
+      const data = snapshot.val();
+      if (data) {
+        window.trackedVehicles = Object.values(data).map(v => ({
+          vehicleNo: v.vehicleNo,
+          driver: v.driver,
+          lat: v.lat,
+          lng: v.lng,
+          accuracy: v.accuracy,
+          heading: v.heading,
+          speed: v.speed,
+          timestamp: v.timestamp,
+          updatedAt: v.updatedAt
+        }));
+        console.log('🚛 車両位置更新:', window.trackedVehicles.length + '台');
+        // カスタムイベントを発火して React に通知
+        window.dispatchEvent(new CustomEvent('vehiclesUpdated', { detail: window.trackedVehicles }));
+      } else {
+        window.trackedVehicles = [];
+        window.dispatchEvent(new CustomEvent('vehiclesUpdated', { detail: [] }));
+      }
+    });
+  </script>
+
   <!-- Google Maps JavaScript API (動的読み込み) -->
   <script>
     // デフォルトAPIキー（Maps JavaScript API + Directions API）
@@ -1656,26 +1703,25 @@
         }
       }, [env.siteLat, env.siteLng, env.siteName]);
 
-      // GPSタブが開かれたときに車両位置を自動取得（10秒ごと）
+      // GPSタブが開かれたときに車両位置を自動取得（Firebaseリアルタイム）
       useEffect(() => {
         if (tab !== 'gps') return;
         
-        const fetchLocations = async () => {
-          try {
-            const res = await fetch('/api/locations');
-            const data = await res.json();
-            setVehicleLocations(data);
-          } catch (e) {
-            console.error('Failed to fetch locations:', e);
-          }
+        // 初回：グローバル変数から取得
+        if (window.trackedVehicles && window.trackedVehicles.length > 0) {
+          setVehicleLocations(window.trackedVehicles);
+        }
+        
+        // Firebaseからのリアルタイム更新をリッスン
+        const handleVehiclesUpdated = (event) => {
+          setVehicleLocations(event.detail || []);
         };
         
-        // 初回取得
-        fetchLocations();
+        window.addEventListener('vehiclesUpdated', handleVehiclesUpdated);
         
-        // 10秒ごとに更新
-        const interval = setInterval(fetchLocations, 10000);
-        return () => clearInterval(interval);
+        return () => {
+          window.removeEventListener('vehiclesUpdated', handleVehiclesUpdated);
+        };
       }, [tab]);
 
       // 🚚 到着予測（ETA）を30秒ごとに取得（セキュリティ改善: APIキーはサーバー側で管理）
@@ -4448,13 +4494,10 @@
                           <Map className="w-4 h-4" /> 車両位置マップ
                         </h4>
                         <button
-                          onClick={async () => {
-                            try {
-                              const res = await fetch('/api/locations');
-                              const data = await res.json();
-                              setVehicleLocations(data);
-                            } catch (e) {
-                              console.error('Failed to fetch locations:', e);
+                          onClick={() => {
+                            // Firebaseからリアルタイムで取得しているので、グローバル変数から更新
+                            if (window.trackedVehicles) {
+                              setVehicleLocations([...window.trackedVehicles]);
                             }
                           }}
                           className="px-3 py-1.5 bg-green-500 text-white rounded-lg text-sm font-bold hover:bg-green-600 flex items-center gap-1"
