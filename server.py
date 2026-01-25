@@ -18,18 +18,27 @@ PORT = 5060
 # 運転手の位置情報を保持（メモリ上）
 driver_locations = {}
 
-# APIキーをサーバー側で保持（セキュリティ対策）
-# 環境変数またはファイルから読み込み、なければクライアントから受け取る
-STORED_API_KEY = os.environ.get('GOOGLE_MAPS_API_KEY', '')
+# APIキーをサーバー側で保持
+# デフォルトAPIキー（Maps JavaScript API + Directions API）
+DEFAULT_API_KEY = 'AIzaSyBWq-U4A8aywKBgHkNBqPTz2QHvXKoy9Qw'
 
-# APIキー設定ファイルから読み込み（存在すれば）
+# 環境変数またはファイルから読み込み、なければデフォルトを使用
+STORED_API_KEY = os.environ.get('GOOGLE_MAPS_API_KEY', DEFAULT_API_KEY)
+
+# APIキー設定ファイルから読み込み（存在すれば上書き）
 API_KEY_FILE = '/home/user/concrete_app/.api_key'
 if os.path.exists(API_KEY_FILE):
     try:
         with open(API_KEY_FILE, 'r') as f:
-            STORED_API_KEY = f.read().strip()
+            key = f.read().strip()
+            if key:
+                STORED_API_KEY = key
     except:
         pass
+
+# デフォルトキーがなければ設定
+if not STORED_API_KEY:
+    STORED_API_KEY = DEFAULT_API_KEY
 
 class MyHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -690,7 +699,9 @@ def generate_cycle_excel(data):
     
     # 罫線スタイル
     thin = Side(style='thin', color='000000')
+    thick = Side(style='medium', color='000000')
     thin_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    thick_border = Border(left=thick, right=thick, top=thick, bottom=thick)
     
     # 背景色
     header_fill = PatternFill(start_color='D9E8FB', end_color='D9E8FB', fill_type='solid')

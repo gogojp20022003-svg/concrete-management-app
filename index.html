@@ -18,11 +18,23 @@
   <script>
     // デフォルトAPIキー（Maps JavaScript API + Directions API）
     window.DEFAULT_MAPS_API_KEY = 'AIzaSyBWq-U4A8aywKBgHkNBqPTz2QHvXKoy9Qw';
+    window.googleMapsReady = false;
+    window.googleMapsLoaded = false;
+    window.googleMapsError = null;
     
     // Google Maps APIを動的に読み込む関数
     window.initGoogleMaps = function() {
       window.googleMapsReady = true;
+      window.googleMapsError = null;
+      console.log('Google Maps API loaded successfully');
       if (window.onGoogleMapsReady) window.onGoogleMapsReady();
+    };
+    
+    // エラーハンドリング
+    window.gm_authFailure = function() {
+      window.googleMapsError = 'Google Maps API認証エラー';
+      console.error('Google Maps API auth failure');
+      if (window.onGoogleMapsError) window.onGoogleMapsError('認証エラー');
     };
     
     window.loadGoogleMapsAPI = function(apiKey) {
@@ -36,15 +48,13 @@
       script.src = `https://maps.googleapis.com/maps/api/js?key=${key}&callback=initGoogleMaps`;
       script.async = true;
       script.defer = true;
+      script.onerror = function() {
+        window.googleMapsError = 'Google Maps APIの読み込みに失敗';
+        console.error('Failed to load Google Maps API');
+        if (window.onGoogleMapsError) window.onGoogleMapsError('読み込みエラー');
+      };
       document.head.appendChild(script);
     };
-    
-    // ページ読み込み時に自動的にGoogle Maps APIを読み込む
-    document.addEventListener('DOMContentLoaded', function() {
-      if (window.DEFAULT_MAPS_API_KEY) {
-        window.loadGoogleMapsAPI(window.DEFAULT_MAPS_API_KEY);
-      }
-    });
   </script>
 
   <!-- Import Map -->
@@ -144,7 +154,14 @@
     .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
     .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
     .custom-scroll::-webkit-scrollbar-track { background: #f1f5f9; }
+    
+    /* Leaflet カスタムマーカー */
+    .custom-marker { background: transparent !important; border: none !important; }
   </style>
+  
+  <!-- Leaflet.js (地図表示用) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body class="bg-slate-100 text-slate-900 min-h-screen">
 
@@ -1063,7 +1080,15 @@
       if (mapError) {
         return (
           <div className="bg-red-50 rounded-xl border-2 border-red-200 p-8 text-center" style={{height: '400px'}}>
-            <div className="text-red-500 font-bold">{mapError}</div>
+            <div className="text-red-500 font-bold mb-4">{mapError}</div>
+            <a 
+              href={`https://www.google.com/maps/search/?api=1&query=${siteLat},${siteLng}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block px-6 py-3 bg-blue-500 text-white rounded-lg font-bold hover:bg-blue-600"
+            >
+              📍 Googleマップで開く
+            </a>
           </div>
         );
       }
@@ -1073,13 +1098,22 @@
           <div 
             ref={mapRef} 
             className="bg-white rounded-xl border-2 border-slate-200 overflow-hidden" 
-            style={{height: '400px'}}
+            style={{height: '300px', minHeight: '250px'}}
           >
             {!mapLoaded && (
               <div className="absolute inset-0 flex items-center justify-center bg-slate-100">
                 <div className="text-center">
                   <div className="animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full mx-auto mb-2"></div>
                   <div className="text-slate-500">地図を読み込み中...</div>
+                  <div className="text-xs text-slate-400 mt-2">読み込みに時間がかかる場合は下のボタンをご利用ください</div>
+                  <a 
+                    href={`https://www.google.com/maps/search/?api=1&query=${siteLat},${siteLng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block mt-3 px-4 py-2 bg-blue-500 text-white rounded-lg text-sm font-bold hover:bg-blue-600"
+                  >
+                    📍 Googleマップで開く
+                  </a>
                 </div>
               </div>
             )}
@@ -1108,6 +1142,157 @@
                 📡 {vehicles.length}台 追跡中
               </div>
             )}
+          </div>
+        </div>
+      );
+    }
+
+    // 🗺️ Leaflet地図コンポーネント（PC/スマホ両対応）
+    function LeafletMap({ siteLat, siteLng, siteName, plantLat, plantLng, plantName, vehicleLocations }) {
+      const mapContainerRef = useRef(null);
+      const mapInstanceRef = useRef(null);
+      const markersRef = useRef([]);
+      
+      // 座標をパース
+      const parsedSiteLat = siteLat && !isNaN(parseFloat(siteLat)) ? parseFloat(siteLat) : null;
+      const parsedSiteLng = siteLng && !isNaN(parseFloat(siteLng)) ? parseFloat(siteLng) : null;
+      const parsedPlantLat = plantLat && !isNaN(parseFloat(plantLat)) ? parseFloat(plantLat) : null;
+      const parsedPlantLng = plantLng && !isNaN(parseFloat(plantLng)) ? parseFloat(plantLng) : null;
+      
+      // 中心座標を決定
+      const centerLat = parsedSiteLat || (vehicleLocations && vehicleLocations.length > 0 ? vehicleLocations[0].lat : null);
+      const centerLng = parsedSiteLng || (vehicleLocations && vehicleLocations.length > 0 ? vehicleLocations[0].lng : null);
+      
+      useEffect(() => {
+        // Leafletが読み込まれていない場合はスキップ
+        if (typeof L === 'undefined') {
+          console.error('Leaflet not loaded');
+          return;
+        }
+        
+        if (!centerLat || !centerLng || !mapContainerRef.current) return;
+        
+        // 既存の地図があれば削除
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.remove();
+          mapInstanceRef.current = null;
+        }
+        
+        // 地図を初期化
+        const map = L.map(mapContainerRef.current).setView([centerLat, centerLng], 13);
+        mapInstanceRef.current = map;
+        
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '© OpenStreetMap'
+        }).addTo(map);
+        
+        const bounds = L.latLngBounds();
+        markersRef.current = [];
+        
+        // 現場マーカー（赤）
+        if (parsedSiteLat && parsedSiteLng) {
+          const siteIcon = L.divIcon({
+            className: 'custom-marker',
+            html: '<div style="background:linear-gradient(135deg,#ef4444,#dc2626);width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.3);">📍</div>',
+            iconSize: [44, 44],
+            iconAnchor: [22, 22]
+          });
+          const marker = L.marker([parsedSiteLat, parsedSiteLng], {icon: siteIcon})
+            .addTo(map)
+            .bindPopup('<b style="font-size:16px;">📍 現場</b><br>' + (siteName || '現場'));
+          markersRef.current.push(marker);
+          bounds.extend([parsedSiteLat, parsedSiteLng]);
+        }
+        
+        // プラントマーカー（緑）
+        if (parsedPlantLat && parsedPlantLng) {
+          const plantIcon = L.divIcon({
+            className: 'custom-marker',
+            html: '<div style="background:linear-gradient(135deg,#22c55e,#16a34a);width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.3);">🏭</div>',
+            iconSize: [44, 44],
+            iconAnchor: [22, 22]
+          });
+          const marker = L.marker([parsedPlantLat, parsedPlantLng], {icon: plantIcon})
+            .addTo(map)
+            .bindPopup('<b style="font-size:16px;">🏭 プラント</b><br>' + (plantName || 'プラント'));
+          markersRef.current.push(marker);
+          bounds.extend([parsedPlantLat, parsedPlantLng]);
+        }
+        
+        // 車両マーカー（オレンジ - 進行方向矢印付き）
+        if (vehicleLocations && vehicleLocations.length > 0) {
+          vehicleLocations.forEach((v, idx) => {
+            if (!v.lat || !v.lng) return;
+            const speed = v.speed ? Math.round(v.speed * 3.6) : 0;
+            const heading = v.heading;
+            
+            // 進行方向の矢印を決定
+            let arrow = '🚚';
+            let dirText = '停止中';
+            if (speed >= 2) {
+              if (heading !== null && heading !== undefined && !isNaN(heading)) {
+                const arrows = ['⬆️', '↗️', '➡️', '↘️', '⬇️', '↙️', '⬅️', '↖️'];
+                const dirs = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+                const dirIdx = Math.round(heading / 45) % 8;
+                arrow = arrows[dirIdx];
+                dirText = dirs[dirIdx] + 'へ移動中';
+              } else {
+                arrow = '🚛';
+                dirText = '走行中';
+              }
+            }
+            
+            const vehicleIcon = L.divIcon({
+              className: 'custom-marker',
+              html: `<div style="background:linear-gradient(135deg,#f97316,#ea580c);width:56px;height:68px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:3px solid white;box-shadow:0 4px 15px rgba(0,0,0,0.4);">
+                <span style="font-size:28px;line-height:1;">${arrow}</span>
+                <span style="font-size:11px;color:white;font-weight:bold;">${speed}km/h</span>
+              </div>`,
+              iconSize: [56, 68],
+              iconAnchor: [28, 34]
+            });
+            const marker = L.marker([v.lat, v.lng], {icon: vehicleIcon})
+              .addTo(map)
+              .bindPopup(`<b style="font-size:16px;">🚛 ${v.vehicleNo || '車両'}</b><br>👤 ${v.driver || '運転手'}<br>🧭 ${dirText}<br>🚗 ${speed}km/h`);
+            markersRef.current.push(marker);
+            bounds.extend([v.lat, v.lng]);
+          });
+        }
+        
+        // 全マーカーが見えるようにズーム
+        if (bounds.isValid() && markersRef.current.length > 1) {
+          map.fitBounds(bounds, {padding: [40, 40]});
+        }
+        
+        // クリーンアップ
+        return () => {
+          if (mapInstanceRef.current) {
+            mapInstanceRef.current.remove();
+            mapInstanceRef.current = null;
+          }
+        };
+      }, [centerLat, centerLng, parsedSiteLat, parsedSiteLng, parsedPlantLat, parsedPlantLng, vehicleLocations, siteName, plantName]);
+      
+      // 座標がない場合のプレースホルダー
+      if (!centerLat || !centerLng) {
+        return (
+          <div className="bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 p-8 text-center" style={{height: '350px'}}>
+            <MapPin className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+            <div className="text-slate-500 font-bold mb-2">地図を表示するには</div>
+            <div className="text-sm text-slate-400">
+              現場の緯度・経度を設定するか、<br/>車両の位置共有を開始してください
+            </div>
+          </div>
+        );
+      }
+      
+      return (
+        <div>
+          <div ref={mapContainerRef} className="rounded-xl overflow-hidden border-2 border-slate-200" style={{height: '350px'}}></div>
+          <div className="bg-slate-100 p-2 text-center text-xs text-slate-500 flex justify-center gap-4 flex-wrap">
+            <span>🏭 プラント</span>
+            <span>📍 現場</span>
+            <span>🚛 車両 ({vehicleLocations ? vehicleLocations.length : 0}台)</span>
           </div>
         </div>
       );
@@ -1696,26 +1881,26 @@
               
               {/* Header & Tabs */}
               <div className="bg-white border-b border-slate-200 p-4 flex flex-wrap justify-between items-center gap-4">
-                <div className="flex space-x-1">
+                <div className="flex space-x-1 overflow-x-auto pb-2" style={{WebkitOverflowScrolling: 'touch'}}>
                   <button onClick={() => setTab('pour')} 
-                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors ${tab === 'pour' ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-50'}`}>
+                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'pour' ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-50'}`}>
                     <LayoutDashboard className="w-5 h-5" /> 打設管理
                   </button>
+                  <button onClick={() => setTab('gps')} 
+                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'gps' ? 'bg-orange-500 text-white shadow-lg' : 'bg-orange-100 text-orange-700 hover:bg-orange-200'}`}>
+                    <MapPin className="w-5 h-5" /> 📍GPS追跡
+                  </button>
                   <button onClick={() => setTab('summary')} 
-                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors ${tab === 'summary' ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-50'}`}>
+                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'summary' ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-50'}`}>
                     <Calculator className="w-5 h-5" /> 数量集計
                   </button>
                   <button onClick={() => setTab('cycle')} 
-                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors ${tab === 'cycle' ? 'bg-green-50 text-green-700' : 'text-slate-500 hover:bg-slate-50'}`}>
+                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'cycle' ? 'bg-green-50 text-green-700' : 'text-slate-500 hover:bg-slate-50'}`}>
                     <Truck className="w-5 h-5" /> サイクル計算
                   </button>
                   <button onClick={() => setTab('calc')} 
-                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors ${tab === 'calc' ? 'bg-purple-50 text-purple-700' : 'text-slate-500 hover:bg-slate-50'}`}>
+                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'calc' ? 'bg-purple-50 text-purple-700' : 'text-slate-500 hover:bg-slate-50'}`}>
                     <Ruler className="w-5 h-5" /> 生コン(残)計算
-                  </button>
-                  <button onClick={() => setTab('gps')} 
-                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors ${tab === 'gps' ? 'bg-orange-50 text-orange-700' : 'text-slate-500 hover:bg-slate-50'}`}>
-                    <MapPin className="w-5 h-5" /> GPS追跡
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
@@ -4136,28 +4321,60 @@
                         </button>
                       </div>
                       
-                      {env.apiKeySet && env.siteLat && env.siteLng ? (
-                        <DynamicMap 
-                          apiKey={env.apiKeySet ? 'SERVER_MANAGED' : ''}
-                          siteLat={parseFloat(env.siteLat)}
-                          siteLng={parseFloat(env.siteLng)}
-                          siteName={env.siteName || '現場'}
-                          plantLat={env.plantLat ? parseFloat(env.plantLat) : null}
-                          plantLng={env.plantLng ? parseFloat(env.plantLng) : null}
-                          plantName={env.plantName || 'プラント'}
-                          vehicles={vehicleLocations}
-                          vehicleETAs={vehicleETAs}
-                        />
-                      ) : (
-                        <div className="bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 p-8 text-center" style={{height: '400px'}}>
-                          <MapPin className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-                          <div className="text-slate-500 font-bold mb-2">地図を表示するには設定が必要です</div>
-                          <div className="text-sm text-slate-400">
-                            1. Google Maps APIキーを入力<br/>
-                            2. 現場の緯度・経度を設定
+                      {/* 📱 スマホ対応：Googleマップで開くボタン（常に表示） */}
+                      {env.siteLat && env.siteLng && (
+                        <div className="bg-gradient-to-r from-blue-500 to-blue-600 rounded-xl p-4 mb-4">
+                          <div className="text-white font-bold mb-3 text-center">📱 タップして地図を開く</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {/* 現場を見る */}
+                            <a
+                              href={`https://www.google.com/maps/search/?api=1&query=${env.siteLat},${env.siteLng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center justify-center gap-2 px-4 py-3 bg-white text-blue-600 rounded-lg font-bold hover:bg-blue-50 transition-colors"
+                            >
+                              📍 現場を見る
+                            </a>
+                            {/* 車両位置を見る */}
+                            {vehicleLocations.length > 0 ? (
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${vehicleLocations[0].lat},${vehicleLocations[0].lng}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-center gap-2 px-4 py-3 bg-orange-500 text-white rounded-lg font-bold hover:bg-orange-600 transition-colors"
+                              >
+                                🚚 車両位置を見る ({vehicleLocations.length}台)
+                              </a>
+                            ) : (
+                              <div className="flex items-center justify-center gap-2 px-4 py-3 bg-slate-300 text-slate-500 rounded-lg font-bold">
+                                🚚 車両なし
+                              </div>
+                            )}
                           </div>
+                          {/* ルート全体を見る */}
+                          {env.plantLat && env.plantLng && vehicleLocations.length > 0 && (
+                            <a
+                              href={`https://www.google.com/maps/dir/${env.plantLat},${env.plantLng}/${vehicleLocations.map(v => `${v.lat},${v.lng}`).join('/')}/${env.siteLat},${env.siteLng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-2 flex items-center justify-center gap-2 px-4 py-3 bg-green-500 text-white rounded-lg font-bold hover:bg-green-600 transition-colors w-full"
+                            >
+                              🗺️ プラント → 車両 → 現場 ルート全体
+                            </a>
+                          )}
                         </div>
                       )}
+                      
+                      {/* 車両位置マップ（Leaflet.js - 複数マーカー対応） */}
+                      <LeafletMap 
+                        siteLat={env.siteLat} 
+                        siteLng={env.siteLng} 
+                        siteName={env.siteName}
+                        plantLat={env.plantLat} 
+                        plantLng={env.plantLng} 
+                        plantName={env.plantName}
+                        vehicleLocations={vehicleLocations}
+                      />
                       
                       {/* ルート情報表示 */}
                       {env.plantLat && env.plantLng && env.siteLat && env.siteLng && (
@@ -4233,17 +4450,40 @@
                           {vehicleLocations.map((v, idx) => {
                             // この車両の到着予測を取得
                             const eta = vehicleETAs.find(e => e.driver === v.driver);
+                            // 速度をkm/hに変換
+                            const speedKmh = v.speed ? Math.round(v.speed * 3.6) : 0;
+                            // 進行方向の矢印を計算（絵文字使用）
+                            const getDirectionInfo = () => {
+                              // 速度が低い場合は停止中
+                              if (speedKmh < 2) return { arrow: '🚚', text: '停止中', color: 'from-slate-400 to-slate-600' };
+                              // headingがない場合は移動中だが方向不明
+                              if (v.heading === null || v.heading === undefined || isNaN(v.heading)) return { arrow: '🚛', text: '走行中', color: 'from-green-400 to-green-600' };
+                              // 方向を計算（絵文字の大きな矢印）
+                              const h = v.heading;
+                              if (h >= 337.5 || h < 22.5) return { arrow: '⬆️', text: '北へ', color: 'from-blue-400 to-blue-600' };
+                              if (h >= 22.5 && h < 67.5) return { arrow: '↗️', text: '北東へ', color: 'from-cyan-400 to-cyan-600' };
+                              if (h >= 67.5 && h < 112.5) return { arrow: '➡️', text: '東へ', color: 'from-orange-400 to-orange-600' };
+                              if (h >= 112.5 && h < 157.5) return { arrow: '↘️', text: '南東へ', color: 'from-amber-400 to-amber-600' };
+                              if (h >= 157.5 && h < 202.5) return { arrow: '⬇️', text: '南へ', color: 'from-red-400 to-red-600' };
+                              if (h >= 202.5 && h < 247.5) return { arrow: '↙️', text: '南西へ', color: 'from-pink-400 to-pink-600' };
+                              if (h >= 247.5 && h < 292.5) return { arrow: '⬅️', text: '西へ', color: 'from-purple-400 to-purple-600' };
+                              return { arrow: '↖️', text: '北西へ', color: 'from-indigo-400 to-indigo-600' };
+                            };
+                            const direction = getDirectionInfo();
                             return (
-                              <div key={idx} className="p-4 hover:bg-slate-50">
+                              <div key={idx} className="p-4 hover:bg-slate-50 border-b border-slate-100">
                               <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-3">
-                                  <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center relative">
-                                    <Truck className="w-5 h-5 text-orange-600" />
-                                    <span className="absolute -top-1 -right-1 w-4 h-4 bg-green-500 rounded-full border-2 border-white animate-pulse"></span>
+                                <div className="flex items-center gap-4">
+                                  {/* 進行方向の超大きな矢印（絵文字） */}
+                                  <div className={`w-20 h-20 bg-gradient-to-br ${direction.color} rounded-2xl flex flex-col items-center justify-center text-white shadow-xl relative`}>
+                                    <span className="text-4xl">{direction.arrow}</span>
+                                    <span className="text-sm font-bold mt-1">{speedKmh}km/h</span>
+                                    <span className="absolute -top-2 -right-2 w-5 h-5 bg-green-500 rounded-full border-2 border-white animate-pulse"></span>
                                   </div>
                                   <div>
                                     <div className="font-bold text-slate-700">{v.vehicleNo || '車両'}</div>
                                     <div className="text-xs text-slate-500">{v.driver || '運転手未設定'}</div>
+                                    <div className={`text-xs font-bold ${v.speed > 0.5 ? 'text-green-600' : 'text-slate-500'}`}>{direction.text}</div>
                                   </div>
                                 </div>
                                 
