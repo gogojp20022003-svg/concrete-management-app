@@ -1,0 +1,8 @@
+{
+  "name": "concrete-management-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

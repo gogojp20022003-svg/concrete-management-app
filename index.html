@@ -239,6 +239,60 @@
 
     /* --- ヘルパー関数 --- */
 
+
+    function validateTruckCalculatorInputs(inputs) {
+      const errors = {};
+      const requiredVolume = Number(inputs.requiredVolume);
+      if (!Number.isFinite(requiredVolume) || requiredVolume <= 0) errors.requiredVolume = '必要数量は0より大きい値を入力してください。';
+      const truckCapacity = Number(inputs.truckCapacity);
+      if (!Number.isFinite(truckCapacity) || truckCapacity <= 0) errors.truckCapacity = '車両容量は0より大きい値を入力してください。';
+      const wasteFactor = Number(inputs.wasteFactor);
+      if (!Number.isFinite(wasteFactor) || wasteFactor < 0 || wasteFactor > 100) errors.wasteFactor = 'ロス率は0〜100%で入力してください。';
+      const trucksAvailable = Number(inputs.trucksAvailable);
+      if (!Number.isInteger(trucksAvailable) || trucksAvailable <= 0) errors.trucksAvailable = '利用可能台数は1以上の整数で入力してください。';
+      const cycleTimeMin = Number(inputs.cycleTimeMin);
+      if (!Number.isFinite(cycleTimeMin) || cycleTimeMin <= 0) errors.cycleTimeMin = 'サイクル時間は0より大きい値を入力してください。';
+      return errors;
+    }
+
+    function calculateTruckPlan(inputs) {
+      const errors = validateTruckCalculatorInputs(inputs);
+      if (Object.keys(errors).length > 0) return { errors };
+
+      const requiredVolume = Number(inputs.requiredVolume);
+      const truckCapacity = Number(inputs.truckCapacity);
+      const wasteFactor = Number(inputs.wasteFactor);
+      const trucksAvailable = Number(inputs.trucksAvailable);
+      const cycleTimeMin = Number(inputs.cycleTimeMin);
+
+      const adjustedVolume = requiredVolume * (1 + wasteFactor / 100);
+      const normalizedAdjustedVolume = Number(adjustedVolume.toFixed(6));
+      const plannedLoads = Math.ceil((normalizedAdjustedVolume - Number.EPSILON) / truckCapacity);
+      const requiredTrucks = plannedLoads;
+      const buffer = trucksAvailable - requiredTrucks;
+      const estimatedCycles = Math.ceil(plannedLoads / trucksAvailable);
+      const estimatedDurationMin = estimatedCycles * cycleTimeMin;
+
+      const schedule = [];
+      let remainingLoads = plannedLoads;
+      for (let cycle = 1; cycle <= estimatedCycles; cycle += 1) {
+        const loads = Math.min(trucksAvailable, remainingLoads);
+        remainingLoads -= loads;
+        schedule.push({ cycle, loads, cumulativeLoads: plannedLoads - remainingLoads, etaMin: cycle * cycleTimeMin });
+      }
+
+      return {
+        errors: {},
+        adjustedVolume: Math.round(normalizedAdjustedVolume * 100) / 100,
+        plannedLoads,
+        requiredTrucks,
+        buffer,
+        estimatedCycles,
+        estimatedDurationMin,
+        schedule
+      };
+    }
+
     // 時間文字列 (HH:MM) を Date オブジェクトに変換
     function parseTimeString(str) {
       if (!str || typeof str !== 'string') return null;
@@ -1505,6 +1559,24 @@
         }
       ]);
 
+      const [truckCalcInputs, setTruckCalcInputs] = useState(() => {
+        const saved = localStorage.getItem('concrete_truck_calc_inputs');
+        if (saved) {
+          try {
+            return JSON.parse(saved);
+          } catch (e) {
+            console.error('Failed to load truck calculator data:', e);
+          }
+        }
+        return {
+          requiredVolume: 120,
+          truckCapacity: 4.5,
+          wasteFactor: 5,
+          trucksAvailable: 8,
+          cycleTimeMin: 70
+        };
+      });
+
       // 形状定義
       const shapeTypes = [
         { id: 'rect', name: '矩形スラブ', icon: '⬜', desc: '長方形の基礎・スラブ' },
@@ -1572,6 +1644,9 @@
       const [vehicleETAs, setVehicleETAs] = useState([]);  // 到着予測データ
       const [etaLastUpdated, setEtaLastUpdated] = useState(null);  // ETA最終更新時刻
 
+      const truckCalcValidationErrors = useMemo(() => validateTruckCalculatorInputs(truckCalcInputs), [truckCalcInputs]);
+      const truckCalcResult = useMemo(() => calculateTruckPlan(truckCalcInputs), [truckCalcInputs]);
+
       // --- Computed Values ---
       
       const locationOptions = useMemo(() => {
@@ -1629,6 +1704,14 @@
         }
       }, [logs]);
 
+      useEffect(() => {
+        try {
+          localStorage.setItem('concrete_truck_calc_inputs', JSON.stringify(truckCalcInputs));
+        } catch (e) {
+          console.error('Failed to save truck calculator inputs:', e);
+        }
+      }, [truckCalcInputs]);
+
       // ★ データ削除機能（工事名変更時に使用）
       const clearAllData = () => {
         if (window.confirm('⚠️ 本当にすべてのデータを削除しますか？\n\n工事名、打設データ、集計データがすべて消去されます。\nこの操作は取り消せません。')) {
@@ -1637,6 +1720,7 @@
           localStorage.removeItem('concrete_grid_data');
           localStorage.removeItem('concrete_summary_data');
           localStorage.removeItem('concrete_logs_data');
+          localStorage.removeItem('concrete_truck_calc_inputs');
           
           // 状態をリセット
           setEnv({
@@ -1671,6 +1755,13 @@
           setGrid(newGrid);
           setSummary([]);
           setLogs([]);
+          setTruckCalcInputs({
+            requiredVolume: 120,
+            truckCapacity: 4.5,
+            wasteFactor: 5,
+            trucksAvailable: 8,
+            cycleTimeMin: 70
+          });
           
           alert('✅ データを削除しました。新しい工事を開始できます。');
         }
@@ -2081,6 +2172,10 @@
                   <button onClick={() => setTab('calc')} 
                     className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'calc' ? 'bg-purple-50 text-purple-700' : 'text-slate-500 hover:bg-slate-50'}`}>
                     <Ruler className="w-5 h-5" /> 生コン(残)計算
+                  </button>
+                  <button onClick={() => setTab('truckCalc')} 
+                    className={`px-4 py-2 rounded-lg font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${tab === 'truckCalc' ? 'bg-amber-50 text-amber-700' : 'text-slate-500 hover:bg-slate-50'}`}>
+                    <Factory className="w-5 h-5" /> Truck Calculator
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
@@ -4221,6 +4316,97 @@
                       );
                     })()}
 
+                  </div>
+                )}
+
+                {/* Concrete Truck Calculator */}
+                {tab === 'truckCalc' && (
+                  <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+                    <div className="mb-6">
+                      <h3 className="font-bold text-lg text-slate-700 flex items-center gap-2">
+                        <Factory className="w-5 h-5 text-amber-600" /> Concrete Truck Calculator
+                      </h3>
+                      <p className="text-sm text-slate-500 mt-1">必要数量と車両条件から、必要台数・搬入回数・簡易スケジュールを計算します。</p>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+                      {[
+                        { key: 'requiredVolume', label: '必要数量 (m³)', step: '0.1' },
+                        { key: 'truckCapacity', label: '車両容量 (m³)', step: '0.1' },
+                        { key: 'wasteFactor', label: 'ロス率 (%)', step: '0.1' },
+                        { key: 'trucksAvailable', label: '利用可能台数', step: '1' },
+                        { key: 'cycleTimeMin', label: '平均サイクル (分)', step: '1' }
+                      ].map(field => (
+                        <div key={field.key}>
+                          <label className="block text-xs font-bold text-slate-600 mb-1">{field.label}</label>
+                          <input
+                            type="number"
+                            step={field.step}
+                            value={truckCalcInputs[field.key]}
+                            onChange={e => setTruckCalcInputs({ ...truckCalcInputs, [field.key]: e.target.value })}
+                            className={`w-full rounded-lg border px-3 py-2 text-right font-bold ${truckCalcValidationErrors[field.key] ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}
+                          />
+                          {truckCalcValidationErrors[field.key] && (
+                            <p className="text-xs text-red-600 mt-1">{truckCalcValidationErrors[field.key]}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {Object.keys(truckCalcResult.errors).length === 0 ? (
+                      <>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
+                            <div className="text-xs text-amber-700">必要台数 (ceil)</div>
+                            <div className="text-2xl font-black text-amber-800">{truckCalcResult.requiredTrucks} 台</div>
+                          </div>
+                          <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
+                            <div className="text-xs text-blue-700">計画搬入回数</div>
+                            <div className="text-2xl font-black text-blue-800">{truckCalcResult.plannedLoads} 回</div>
+                            <div className="text-xs text-blue-600 mt-1">ロス込み数量: {truckCalcResult.adjustedVolume} m³</div>
+                          </div>
+                          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="text-xs text-slate-600">台数バッファ</div>
+                            <div className={`text-2xl font-black ${truckCalcResult.buffer >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                              {truckCalcResult.buffer >= 0 ? '+' : ''}{truckCalcResult.buffer} 台
+                            </div>
+                          </div>
+                          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                            <div className="text-xs text-emerald-700">簡易完了見込み</div>
+                            <div className="text-2xl font-black text-emerald-800">{truckCalcResult.estimatedDurationMin} 分</div>
+                            <div className="text-xs text-emerald-700 mt-1">{truckCalcResult.estimatedCycles} サイクル想定</div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 overflow-hidden">
+                          <div className="bg-slate-100 px-4 py-2 text-sm font-bold text-slate-700">簡易スケジュール</div>
+                          <table className="min-w-full text-sm">
+                            <thead className="bg-slate-50 text-slate-600">
+                              <tr>
+                                <th className="text-left px-3 py-2">サイクル</th>
+                                <th className="text-right px-3 py-2">搬入回数</th>
+                                <th className="text-right px-3 py-2">累計</th>
+                                <th className="text-right px-3 py-2">経過時間</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {truckCalcResult.schedule.map((row) => (
+                                <tr key={row.cycle} className="border-t border-slate-100">
+                                  <td className="px-3 py-2 font-medium">{row.cycle} 回目</td>
+                                  <td className="px-3 py-2 text-right">{row.loads} 回</td>
+                                  <td className="px-3 py-2 text-right">{row.cumulativeLoads} 回</td>
+                                  <td className="px-3 py-2 text-right">{row.etaMin} 分</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
+                        入力エラーを修正すると結果を表示します。
+                      </div>
+                    )}
                   </div>
                 )}
 
